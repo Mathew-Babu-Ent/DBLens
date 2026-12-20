@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    try {
+      const t = localStorage.getItem('dblens-theme');
+      const resolved = t === 'light' || t === 'dark' || t === 'blueprint'
+        ? t
+        : (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+      document.documentElement.dataset.theme = resolved;
+      document.querySelector('meta[name="color-scheme"]').content = resolved === 'light' ? 'light' : 'dark';
+    } catch (_) {}
+  </script>
+  <title>DBLens — Universal Client-Side Database Visualizer &amp; Schema X-Ray</title>
+  <meta name="description" content="Drop any SQLite, SQL dump, Prisma, Drizzle, DBML, GraphQL, CSV, or JSON file to visualize an interactive ER diagram with Blast-Radius tracing, Schema X-Ray, Visual Diff, and Data Profiling.">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='88'>🔍</text></svg>">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <!-- Global Drag & Drop Overlay -->
+  <div id="globalDropOverlay" class="drop-overlay" hidden>
+    <div class="drop-overlay-card">
+      <div class="drop-icon" aria-hidden="true">📥</div>
+      <h2>Drop to Visualize Instantly</h2>
+      <p>.sqlite · .db · .sql · .prisma · .dbml · .graphql · .ts · .csv · .json</p>
+    </div>
+  </div>
+
+  <div class="app-shell">
+    <!-- Topbar -->
+    <header class="topbar">
+      <div class="tb-left">
+        <button type="button" id="toggleExplorerBtn" class="btn btn-icon btn-sm mobile-only" aria-label="Explorer">☰</button>
+        <button type="button" id="goHomeBtn" class="brand" title="Back to Landing / Upload">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+            <circle cx="11" cy="11" r="7"></circle>
+            <path d="M21 21l-4.35-4.35"></path>
+            <ellipse cx="11" cy="9" rx="3.5" ry="1.4"></ellipse>
+          </svg>
+          <span>DBLens</span>
+        </button>
+        <span class="privacy-pill hide-sm" title="All files are parsed 100% locally in your browser">🔒 100% Local</span>
+        <div id="loadedDbBadge" class="db-badge" hidden>
+          <span id="loadedDbName" class="db-name"></span>
+          <span id="loadedDbFmt" class="fmt-tag"></span>
+        </div>
+      </div>
+
+      <div class="tb-center">
+        <button type="button" id="openXrayBtn" class="btn btn-secondary btn-sm xray-pill" hidden title="Open Schema X-Ray Health Report">
+          <span id="xrayDot" class="status-dot dot-ok"></span>
+          <span id="xrayScoreText">100/100</span>
+        </button>
+        <button type="button" id="openDiffBtn" class="btn btn-secondary btn-sm" hidden title="Compare against another schema (v1 vs v2)">Compare</button>
+        <button type="button" id="exitDiffBtn" class="btn btn-danger btn-sm" hidden>Exit Diff</button>
+        <button type="button" id="openPaletteBtn" class="btn btn-secondary btn-sm" title="Command Palette (Ctrl+K)">
+          <span>⌘K</span><span class="hide-sm"> Search</span>
+        </button>
+      </div>
+
+      <div class="tb-right">
+        <button type="button" id="openImportBtn" class="btn btn-secondary btn-sm">Open / Paste</button>
+        <button type="button" id="openExportBtn" class="btn btn-primary btn-sm" hidden>Export</button>
+        <label for="themeSelect" class="sr-only">Theme</label>
+        <select id="themeSelect" class="select-sm" title="Switch theme">
+          <option value="dark">Dark</option>
+          <option value="light">Light</option>
+          <option value="blueprint">Blueprint</option>
+        </select>
+        <button type="button" id="openShortcutsBtn" class="btn btn-icon btn-sm" aria-label="Shortcuts" title="Keyboard shortcuts (?)">?</button>
+        <button type="button" id="toggleInspectorBtn" class="btn btn-icon btn-sm mobile-only" aria-label="Inspector">⚙️</button>
+      </div>
+    </header>
+
+    <!-- Landing / Drop-Zone View -->
+    <main id="landingView" class="landing-view">
+      <section class="landing-hero">
+        <div class="hero-badge">🔒 100% Client-Side · Zero Uploads · Zero Dependencies</div>
+        <h1>Drop any database.<br>See its entire architecture instantly.</h1>
+        <p class="hero-sub">
+          Visualize <code>.sqlite</code> binaries, SQL dumps, Prisma, Drizzle, DBML, GraphQL, CSVs &amp; nested JSON with Blast-Radius tracing, Schema X-Ray linting, Visual Diffing, and Data Profiling.
+        </p>
+
+        <div id="landingDropZone" class="drop-zone">
+          <input id="fileInput" type="file" multiple accept=".sqlite,.sqlite3,.db,.sql,.prisma,.dbml,.graphql,.gql,.ts,.js,.csv,.tsv,.json,.ndjson" class="sr-only">
+          <div class="dz-icon" aria-hidden="true">🗄️</div>
+          <div class="dz-title">Drag &amp; drop database or schema files here</div>
+          <div class="dz-sub">Supports multi-file CSV/JSON drops &amp; binary SQLite 3 files</div>
+          <div class="dz-actions">
+            <button type="button" id="browseFilesBtn" class="btn btn-primary">Choose Files</button>
+            <button type="button" id="landingPasteBtn" class="btn btn-secondary">Paste Schema</button>
+            <button type="button" id="landingBridgeBtn" class="btn btn-secondary">Live DB Query Bridge</button>
+          </div>
+        </div>
+
+        <div class="demos-section">
+          <h2>Or explore a one-click demo database</h2>
+          <div id="demoCardsGrid" class="demo-grid"></div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Main Studio Workspace -->
+    <div id="studioView" class="studio-view" hidden>
+      <!-- Left Schema Explorer -->
+      <aside id="explorerPanel" class="sidebar explorer-sidebar" aria-label="Schema Explorer">
+        <div class="sidebar-head">
+          <h2>Explorer</h2>
+          <span id="explorerStats" class="muted-xs"></span>
+        </div>
+        <div class="sidebar-search">
+          <label for="explorerFilterInput" class="sr-only">Filter explorer</label>
+          <input id="explorerFilterInput" type="search" class="input-field input-sm" placeholder="Filter tables, views…">
+        </div>
+        <div id="explorerList" class="explorer-list"></div>
+      </aside>
+
+      <!-- Center Canvas -->
+      <section class="canvas-area" aria-label="Interactive ER Diagram">
+        <!-- Floating Toolbar -->
+        <div class="canvas-toolbar">
+          <div class="tb-pill">
+            <button type="button" id="layoutLayeredBtn" class="btn btn-secondary btn-xs is-active" title="Layered Hierarchy Layout">Layered</button>
+            <button type="button" id="layoutGridBtn" class="btn btn-secondary btn-xs" title="Compact Grid Layout">Grid</button>
+            <button type="button" id="toggleRoutingBtn" class="btn btn-secondary btn-xs" title="Toggle Bezier / Orthogonal">Bezier</button>
+          </div>
+          <div class="tb-pill">
+            <button type="button" id="toggleDomainsBtn" class="btn btn-secondary btn-xs is-active" title="Show/Hide Domain Clusters">Domains</button>
+            <button type="button" id="toggleInferredBtn" class="btn btn-secondary btn-xs is-active" title="Show/Hide Inferred Foreign Keys">Inferred FKs</button>
+            <button type="button" id="toggleKeysOnlyBtn" class="btn btn-secondary btn-xs" title="Show Keys Only (K)">Keys Only</button>
+          </div>
+          <div class="tb-pill">
+            <button type="button" id="zoomOutBtn" class="btn btn-icon btn-xs" aria-label="Zoom out">−</button>
+            <span id="zoomLabel" class="zoom-label">100%</span>
+            <button type="button" id="zoomInBtn" class="btn btn-icon btn-xs" aria-label="Zoom in">+</button>
+            <button type="button" id="fitViewBtn" class="btn btn-secondary btn-xs" title="Fit View (F)">Fit</button>
+          </div>
+        </div>
+
+        <!-- Diff Overlay Banner -->
+        <div id="diffBanner" class="diff-banner" hidden>
+          <span id="diffBannerText">Diff Mode</span>
+          <div class="inline-btns">
+            <button type="button" class="btn btn-xs btn-secondary diff-filter is-active" data-filter="all">All</button>
+            <button type="button" class="btn btn-xs btn-secondary diff-filter" data-filter="added">Added</button>
+            <button type="button" class="btn btn-xs btn-secondary diff-filter" data-filter="removed">Removed</button>
+            <button type="button" class="btn btn-xs btn-secondary diff-filter" data-filter="modified">Modified</button>
+            <button type="button" id="openDiffSqlBtn" class="btn btn-xs btn-primary">Migration SQL</button>
+          </div>
+        </div>
+
+        <!-- Blast Radius Floating Bar -->
+        <div id="blastBar" class="blast-bar" hidden>
+          <span id="blastSummaryText"></span>
+          <div class="inline-btns">
+            <button type="button" class="btn btn-xs btn-secondary hop-btn" data-hops="1">1 Hop</button>
+            <button type="button" class="btn btn-xs btn-secondary hop-btn is-active" data-hops="2">2 Hops</button>
+            <button type="button" class="btn btn-xs btn-secondary hop-btn" data-hops="999">All</button>
+            <button type="button" id="clearBlastBtn" class="btn btn-icon btn-xs" aria-label="Exit Blast Radius">✕</button>
+          </div>
+        </div>
+
+        <div id="canvasViewport" class="canvas-viewport" tabindex="0">
+          <div id="canvasStage" class="canvas-stage">
+            <div id="domainsLayer" class="domains-layer"></div>
+            <svg id="edgesLayer" class="edges-layer" width="5000" height="4000" aria-hidden="true"></svg>
+            <div id="tablesLayer" class="tables-layer"></div>
+          </div>
+          <div id="relHoverPill" class="rel-hover-pill" hidden></div>
+        </div>
+
+        <!-- Minimap -->
+        <div id="minimapBox" class="minimap-box">
+          <canvas id="minimapCanvas" width="156" height="104"></canvas>
+        </div>
+      </section>
+
+      <!-- Right Inspector Panel -->
+      <aside id="inspectorPanel" class="sidebar inspector-sidebar" aria-label="Table Inspector">
+        <div class="sidebar-head">
+          <h2 id="inspectorTitle">Inspector</h2>
+          <button type="button" id="closeInspectorMobileBtn" class="btn btn-icon btn-sm mobile-only" aria-label="Close">✕</button>
+        </div>
+        <div id="inspectorTabs" class="insp-tabs" hidden>
+          <button type="button" class="itab is-active" data-tab="schema">Schema</button>
+          <button type="button" class="itab" data-tab="lineage">Lineage</button>
+          <button type="button" class="itab" data-tab="data">Data Peek</button>
+          <button type="button" class="itab" data-tab="ddl">DDL</button>
+        </div>
+        <div id="inspectorBody" class="inspector-body"></div>
+      </aside>
+    </div>
+  </div>
+
+  <!-- Import / Paste / Live DB Bridge Dialog -->
+  <dialog id="importDialog" class="modal-dialog modal-lg" closedby="any" aria-labelledby="importTitle">
+    <div class="dialog-header">
+      <h1 id="importTitle">Open Schema, Paste DDL, or Live DB Bridge</h1>
+      <button type="button" class="btn btn-icon btn-sm" data-close-dialog aria-label="Close">✕</button>
+    </div>
+    <div class="dialog-body">
+      <div class="tab-switch">
+        <button type="button" id="impTabPaste" class="tab-btn is-active">Paste Schema / Data</button>
+        <button type="button" id="impTabBridge" class="tab-btn">Live DB Query Bridge</button>
+      </div>
+
+      <div id="impPanePaste" class="imp-pane">
+        <div class="row-between">
+          <span class="muted-text">Auto-detects SQL (PG/MySQL/SQLite/T-SQL/Oracle), Prisma, Drizzle, DBML, GraphQL, CSV &amp; JSON.</span>
+          <label class="btn btn-secondary btn-xs" style="cursor:pointer">
+            Upload File(s)
+            <input id="modalFileInput" type="file" multiple accept=".sqlite,.sqlite3,.db,.sql,.prisma,.dbml,.graphql,.gql,.ts,.js,.csv,.tsv,.json,.ndjson" class="sr-only">
+          </label>
+        </div>
+        <textarea id="pasteInput" class="code-textarea" rows="11" placeholder="Paste CREATE TABLE statements, schema.prisma, DBML, GraphQL, CSV, or JSON here…"></textarea>
+        <div class="dialog-footer right">
+          <button type="button" class="btn btn-secondary btn-sm" data-close-dialog>Cancel</button>
+          <button type="button" id="parsePasteBtn" class="btn btn-primary btn-sm">Visualize Schema</button>
+        </div>
+      </div>
+
+      <div id="impPaneBridge" class="imp-pane" hidden>
+        <p class="dialog-sub">Zero credentials required. Copy this read-only metadata query, run it in your DB client, and paste the output below.</p>
+        <div class="inline-btns wrap">
+          <button type="button" class="btn btn-secondary btn-xs bridge-eng is-active" data-eng="postgresql">PostgreSQL</button>
+          <button type="button" class="btn btn-secondary btn-xs bridge-eng" data-eng="mysql">MySQL / MariaDB</button>
+          <button type="button" class="btn btn-secondary btn-xs bridge-eng" data-eng="sqlserver">SQL Server</button>
+          <button type="button" class="btn btn-secondary btn-xs bridge-eng" data-eng="oracle">Oracle</button>
+          <button type="button" class="btn btn-secondary btn-xs bridge-eng" data-eng="snowflake">Snowflake</button>
+          <button type="button" id="copyBridgeQueryBtn" class="btn btn-primary btn-xs">Copy Query</button>
+        </div>
+        <pre class="code-pre modal-code"><code id="bridgeQueryCode"></code></pre>
+        <textarea id="bridgeResultInput" class="code-textarea" rows="5" placeholder="Paste the JSON/CSV query output here…" style="margin-top:8px"></textarea>
+        <div class="dialog-footer right">
+          <button type="button" class="btn btn-secondary btn-sm" data-close-dialog>Cancel</button>
+          <button type="button" id="parseBridgeBtn" class="btn btn-primary btn-sm">Render Live Schema</button>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Schema X-Ray Dialog -->
+  <dialog id="xrayDialog" class="modal-dialog" closedby="any" aria-labelledby="xrayTitle">
+    <div class="dialog-header">
+      <h1 id="xrayTitle">Schema X-Ray Health Report</h1>
+      <button type="button" class="btn btn-icon btn-sm" data-close-dialog aria-label="Close">✕</button>
+    </div>
+    <div class="dialog-body">
+      <div class="xray-hero">
+        <div id="xrayScoreBig" class="xray-score">100</div>
+        <div>
+          <div id="xrayGradeText" class="xray-grade">Excellent Schema Health</div>
+          <div id="xrayCountsText" class="muted-text"></div>
+        </div>
+      </div>
+      <div id="xrayList" class="xray-list"></div>
+    </div>
+  </dialog>
+
+  <!-- Visual Diff Upload / Summary Dialog -->
+  <dialog id="diffDialog" class="modal-dialog modal-lg" closedby="any" aria-labelledby="diffTitle">
+    <div class="dialog-header">
+      <h1 id="diffTitle">Compare Schema (v1 vs v2)</h1>
+      <button type="button" class="btn btn-icon btn-sm" data-close-dialog aria-label="Close">✕</button>
+    </div>
+    <div class="dialog-body">
+      <div id="diffUploadSection">
+        <p class="dialog-sub">Drop, upload, or paste a target v2 schema to overlay visual diffs (added, removed, changed) directly on the canvas.</p>
+        <label class="btn btn-secondary btn-sm" style="cursor:pointer;margin-bottom:8px">
+          Choose Target File (.sql, .sqlite, .prisma, .json…)
+          <input id="diffFileInput" type="file" accept=".sqlite,.sqlite3,.db,.sql,.prisma,.dbml,.graphql,.ts,.csv,.json" class="sr-only">
+        </label>
+        <textarea id="diffPasteInput" class="code-textarea" rows="8" placeholder="Or paste target v2 SQL / Prisma / DBML here…"></textarea>
+        <div class="dialog-footer right">
+          <button type="button" class="btn btn-secondary btn-sm" data-close-dialog>Cancel</button>
+          <button type="button" id="runDiffBtn" class="btn btn-primary btn-sm">Compare Visually</button>
+        </div>
+      </div>
+      <div id="diffSqlSection" hidden>
+        <div id="diffSummaryItems" class="diff-summary"></div>
+        <pre class="code-pre modal-code"><code id="diffSqlOutput"></code></pre>
+        <div class="dialog-footer right">
+          <button type="button" id="diffCopySqlBtn" class="btn btn-primary btn-sm">Copy Migration SQL</button>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Export & Share Dialog -->
+  <dialog id="exportDialog" class="modal-dialog modal-lg" closedby="any" aria-labelledby="exportTitle">
+    <div class="dialog-header">
+      <h1 id="exportTitle">Export &amp; Privacy-Safe Share</h1>
+      <button type="button" class="btn btn-icon btn-sm" data-close-dialog aria-label="Close">✕</button>
+    </div>
+    <div class="dialog-body export-body">
+      <section class="exp-sec">
+        <h2>Privacy-Safe Share Link <span class="fmt-tag">Metadata Only · Rows Stripped</span></h2>
+        <p id="shareHint" class="muted-text">All sample row data is removed before compressing into the URL hash.</p>
+        <div class="inline-row">
+          <input id="shareUrlInput" type="text" class="input-field" readonly aria-label="Share URL">
+          <button type="button" id="copyShareBtn" class="btn btn-primary btn-sm">Copy Link</button>
+        </div>
+      </section>
+
+      <section class="exp-sec">
+        <h2>Diagram &amp; Docs</h2>
+        <div class="inline-btns wrap">
+          <button type="button" id="exportSvgBtn" class="btn btn-secondary btn-sm">Vector SVG (.svg)</button>
+          <button type="button" id="exportPng2xBtn" class="btn btn-secondary btn-sm">PNG 2x</button>
+          <button type="button" id="exportPng4xBtn" class="btn btn-secondary btn-sm">PNG 4x</button>
+          <button type="button" id="exportMdBtn" class="btn btn-secondary btn-sm">Markdown Dictionary (.md)</button>
+          <button type="button" id="exportMermaidBtn" class="btn btn-secondary btn-sm">Copy Mermaid ER</button>
+        </div>
+      </section>
+
+      <section class="exp-sec">
+        <div class="row-between">
+          <h2>Re-Export DDL</h2>
+          <div class="inline-btns">
+            <select id="exportDialectSelect" class="select-sm">
+              <option value="postgresql">PostgreSQL</option>
+              <option value="mysql">MySQL 8</option>
+              <option value="sqlite">SQLite</option>
+              <option value="dbml">DBML</option>
+            </select>
+            <button type="button" id="copyDdlBtn" class="btn btn-primary btn-xs">Copy</button>
+            <button type="button" id="downloadDdlBtn" class="btn btn-secondary btn-xs">Download</button>
+          </div>
+        </div>
+        <pre class="code-pre modal-code"><code id="exportDdlOutput"></code></pre>
+      </section>
+    </div>
+  </dialog>
+
+  <!-- Command Palette Dialog -->
+  <dialog id="paletteDialog" class="modal-dialog modal-sm" closedby="any" aria-labelledby="paletteTitle">
+    <div class="dialog-header">
+      <h1 id="paletteTitle">Command Palette</h1>
+      <button type="button" class="btn btn-icon btn-sm" data-close-dialog aria-label="Close">✕</button>
+    </div>
+    <div class="dialog-body">
+      <input id="paletteInput" type="search" class="input-field" placeholder="Search tables, columns, views, actions…" autocomplete="off" autofocus>
+      <ul id="paletteList" class="palette-list"></ul>
+    </div>
+  </dialog>
+
+  <!-- Shortcuts Dialog -->
+  <dialog id="shortcutsDialog" class="modal-dialog modal-sm" closedby="any" aria-labelledby="shortcutsTitle">
+    <div class="dialog-header">
+      <h1 id="shortcutsTitle">Keyboard Shortcuts</h1>
+      <button type="button" class="btn btn-icon btn-sm" data-close-dialog aria-label="Close">✕</button>
+    </div>
+    <div class="dialog-body">
+      <ul class="shortcuts-list">
+        <li><span>Search tables &amp; columns</span><kbd>Ctrl / Cmd + K</kbd></li>
+        <li><span>Fit View</span><kbd>F</kbd></li>
+        <li><span>Toggle Keys-Only Mode</span><kbd>K</kbd></li>
+        <li><span>Trace Blast Radius</span><kbd>B</kbd></li>
+        <li><span>Auto-Layout</span><kbd>L</kbd></li>
+        <li><span>Zoom In / Out / Reset</span><kbd>+</kbd> <kbd>−</kbd> <kbd>0</kbd></li>
+        <li><span>Exit Blast / Diff / Dialog</span><kbd>Esc</kbd></li>
+        <li><span>Show Help</span><kbd>?</kbd></li>
+      </ul>
+    </div>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
