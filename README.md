@@ -1,6 +1,5 @@
 # 🔍 DBLens — Universal Database Schema Visualizer
 
-**ADME**
 
 **MIT License**
 
